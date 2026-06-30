@@ -1,17 +1,27 @@
+--extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cpu/
+paddlepaddle>=3.0.0,<3.3.0
 shapely
+paddlex[ocr,genai-client]>=3.7.0,<3.8.0
 scikit-image
 pyclipper
 lmdb; python_version >= "3.9"
 lmdb<1.5; python_version < "3.9"
 tqdm
-numpy
+numpy<2
 rapidfuzz
 opencv-python
 opencv-contrib-python
 cython
 Pillow
+PyMuPDF
+protobuf
+sentencepiece
 pyyaml
 requests
+fastapi
+uvicorn
+python-multipart
+aiohttp>=3.8.0
 albumentations
 # to be compatible with albumentations
 albucore

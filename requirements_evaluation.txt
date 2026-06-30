@@ -1,0 +1,8 @@
+pymongo>=4.0.0
+numpy
+scikit-learn
+sentence-transformers>=2.0.0
+requests
+pydantic
+fastapi
+python-multipart
