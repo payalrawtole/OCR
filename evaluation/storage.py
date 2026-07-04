@@ -3,16 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+MONGO_URI = "mongodb://localhost:27017"
+DB_NAME = "answer_evaluation"
+_client: Any = None
+
 try:
-    from pymongo import MongoClient
-    MONGO_URI = "mongodb://localhost:27017"
-    DB_NAME = "answer_evaluation"
-    _client: MongoClient | None = None
-except Exception:  # pragma: no cover - optional dependency guard
-    MongoClient = None  # type: ignore[misc,assignment]
-    MONGO_URI = ""
-    DB_NAME = "answer_evaluation"
-    _client = None
+    from pymongo import MongoClient  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover - optional dependency guard
+    MongoClient = None  # type: ignore[misc,assignment,no-redef]
 
 
 def _is_mongodb_available() -> bool:

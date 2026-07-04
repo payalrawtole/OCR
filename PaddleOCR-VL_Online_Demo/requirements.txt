@@ -1,4 +1,0 @@
-pillow==11.3.0
-requests
-gradio
-PyMuPDF

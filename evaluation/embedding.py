@@ -5,7 +5,7 @@ from typing import Any
 
 import requests
 
-DEFAULT_EMBEDDING_URL = os.environ.get("QWEN_EMBEDDING_URL", "http://192.168.1.82:11434/api/embeddings")
+DEFAULT_EMBEDDING_URL = os.environ.get("QWEN_EMBEDDING_URL", "http://103.204.53.106:11434/api/embeddings")
 DEFAULT_EMBEDDING_MODEL = os.environ.get("QWEN_EMBEDDING_MODEL", "qwen3-embedding:8b")
 
 

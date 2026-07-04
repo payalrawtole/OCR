@@ -4,7 +4,7 @@ from typing import Any
 
 import requests
 
-DEFAULT_LLM_URL = "http://192.168.1.82:11434/api/chat"
+DEFAULT_LLM_URL = "http://103.204.53.106:11434/api/chat"
 DEFAULT_LLM_MODEL = "qwen3.5:35b"
 
 

@@ -9,6 +9,10 @@ export default function OcrExtractionView({ answers, result, isProcessing, error
   const hasResult = Boolean(result);
   const showEmpty = !isProcessing && !error && !displayAnswers.length && !hasRawFallback;
 
+  const allRegions = (result?.pages || []).flatMap(page =>
+    (page.regions || []).map(r => ({ ...r, page: page.page }))
+  ).sort((a, b) => (a.page || 1) - (b.page || 1) || (a.reading_order || 0) - (b.reading_order || 0));
+
   function renderAnswerCard(item, idx) {
     const qNumber = item.questionNumber || "Raw";
     const qId = item.questionId || `Page ${item.page ?? 1}`;
@@ -29,6 +33,21 @@ export default function OcrExtractionView({ answers, result, isProcessing, error
           <span>{getPageLabel(item, result)}</span>
         </div>
       </article>
+    );
+  }
+
+  function renderDiagramGallery() {
+    if (!allRegions.length) return null;
+    return (
+      <div className="diagram-gallery">
+        <h3>Extracted Diagrams & Figures</h3>
+        {allRegions.map((reg, ri) => (
+          <div key={`dg-${ri}`} className="diagram-gallery-item">
+            <span className="diagram-label">Page {reg.page} — Diagram</span>
+            <img src={`data:image/png;base64,${reg.cropped_image}`} alt={`Page ${reg.page} diagram`} />
+          </div>
+        ))}
+      </div>
     );
   }
 
@@ -70,6 +89,7 @@ export default function OcrExtractionView({ answers, result, isProcessing, error
           <p>Upload an answer sheet to view extracted answers.</p>
         </div>
       )}
+      {renderDiagramGallery()}
     </Panel>
   );
 }

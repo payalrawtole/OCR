@@ -9,8 +9,8 @@ lmdb<1.5; python_version < "3.9"
 tqdm
 numpy<2
 rapidfuzz
-opencv-python
-opencv-contrib-python
+opencv-python==4.10.0.84
+opencv-contrib-python==4.10.0.84
 cython
 Pillow
 PyMuPDF

@@ -7,7 +7,9 @@ import time
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from collections import defaultdict
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import cv2
 import numpy as np
@@ -15,6 +17,14 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import Field
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageDraw, ImageFont
+
+if TYPE_CHECKING:
+    import fitz as _fitz  # type: ignore[import-untyped] noqa: F401
+
+try:
+    from paddleocr import PaddleOCRVL
+except ImportError:
+    PaddleOCRVL = None
 
 from assignment_mapping import (
     create_assignment,
@@ -40,16 +50,21 @@ os.environ.setdefault(
     str(Path(__file__).resolve().parent / ".cache"),
 )
 
-from paddleocr import PaddleOCRVL
-
-MODEL_ID = os.environ.get("PADDLEOCR_VL_MODEL_ID", "AuditAid/PaddleOCR-VL-1.6-0.9B:latest")
-VL_BACKEND = os.environ.get("PADDLEOCR_VL_BACKEND", "ollama")
+MODEL_ID = os.environ.get("PADDLEOCR_VL_MODEL_ID", "PaddleOCR-VL-1.6-0.9B")
+VL_BACKEND_RAW = os.environ.get("PADDLEOCR_VL_BACKEND", "ollama").strip().lower()
+VL_BACKEND = (
+    "ollama"
+    if VL_BACKEND_RAW == "ollama"
+    else "native"
+    if VL_BACKEND_RAW in {"local", "native"}
+    else VL_BACKEND_RAW
+)
 # Default Ollama server URL. Ollama typically runs on port 11434.
 VL_SERVER_URL = os.environ.get(
     "PADDLEOCR_VL_SERVER_URL",
-    "http://192.168.1.82:11434/v1",
+    "http://103.204.53.106:11434/v1",
 )
-OLLAMA_CHAT_URL = os.environ.get("OLLAMA_CHAT_URL", "http://192.168.1.82:11434/api/chat")
+OLLAMA_CHAT_URL = os.environ.get("OLLAMA_CHAT_URL", "http://103.204.53.106:11434/api/chat")
 
 app = FastAPI(title="PaddleOCR-VL Backend")
 
@@ -70,8 +85,66 @@ print("Loading PaddleOCR-VL pipeline...")
 
 device = "cpu"
 
+def _check_ollama_model_available() -> None:
+    """
+    Verify the configured Ollama model exists on the server.
+    Prints a warning if the model is not found or if we cannot verify.
+    Does NOT raise an exception (non-fatal; the error will surface at request time).
+    """
+    if VL_BACKEND != "ollama":
+        return
+    try:
+        parsed = urlparse(OLLAMA_CHAT_URL)
+        base_url = f"{parsed.scheme}://{parsed.netloc}"
+        print(f"Checking Ollama model '{MODEL_ID}' at {base_url} ...", flush=True)
+        resp = requests.get(f"{base_url}/api/tags", timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            models = data.get("models", [])
+            available = []
+            for m in models:
+                name = m.get("name", "")
+                model_name = name
+                # On newer Ollama versions the name may include a digest-like suffix
+                if ":" in name:
+                    model_name = name
+                available.append(name)
+            if MODEL_ID not in available and not any(MODEL_ID.split(":")[0] in m for m in available):
+                print(
+                    f"WARNING: Model '{MODEL_ID}' was NOT found in Ollama's list of installed models.\n"
+                    f"  Available models on this server: {available}\n"
+                    f"  To install it, run:  ollama pull {MODEL_ID}\n"
+                    f"  Then restart this backend.",
+                    flush=True,
+                )
+            else:
+                print(f"Ollama model '{MODEL_ID}' found on server.", flush=True)
+        else:
+            print(
+                f"WARNING: Could not verify Ollama model list (HTTP {resp.status_code}). "
+                f"Proceeding anyway; the error will surface at request time.",
+                flush=True,
+            )
+    except requests.exceptions.ConnectionError as exc:
+        print(
+            f"WARNING: Cannot connect to Ollama server at {base_url} ({exc}).\n"
+            f"  Ensure Ollama is running and accessible at that address.\n"
+            f"  Proceeding anyway; the error will surface at request time.",
+            flush=True,
+        )
+    except Exception as exc:
+        print(f"WARNING: Ollama model check failed: {exc}", flush=True)
+
+
+ocr_progress: dict[str, dict[str, Any]] = defaultdict(dict)
+
 ocr_engine = None
 if VL_BACKEND != "ollama":
+    if PaddleOCRVL is None:
+        raise RuntimeError(
+            "PaddleOCR-VL backend is configured, but paddleocr/PaddleOCRVL is not installed. "
+            "Install the required dependency or set PADDLEOCR_VL_BACKEND=ollama."
+        )
     try:
         ocr_engine = PaddleOCRVL(
             pipeline_version="v1.5",
@@ -84,8 +157,24 @@ if VL_BACKEND != "ollama":
         )
     except Exception as exc:
         raise RuntimeError(f"Failed to start OCR pipeline: {exc}") from exc
+else:
+    _check_ollama_model_available()
 
 print("MODEL READY")
+
+
+@app.get("/ocr/status/{request_id}")
+async def ocr_status(request_id: str):
+    status = ocr_progress.get(request_id, {})
+    return {
+        "request_id": request_id,
+        "status": status.get("status", "unknown"),
+        "pages_done": status.get("pages_done", 0),
+        "pages_total": status.get("pages_total", 0),
+        "text": status.get("text", ""),
+        "structured_answers": status.get("structured_answers", []),
+        "error": status.get("error"),
+    }
 
 
 def preprocess_image(image: Image.Image) -> Image.Image:
@@ -230,14 +319,17 @@ def png_file_to_base64(image_path: Path) -> str:
 def image_file_to_ollama_base64(image_path: Path) -> str:
     with Image.open(image_path) as image:
         image = image.convert("RGB")
+        w, h = image.size
+        if max(w, h) < 4000:
+            image = image.resize((w * 2, h * 2), Image.Resampling.LANCZOS)
         with BytesIO() as buffer:
-            image.save(buffer, format="JPEG", quality=92)
+            image.save(buffer, format="PNG")
             return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def pdf_to_page_images(pdf_path: Path, work_dir: Path) -> list[Path]:
     try:
-        import fitz
+        import fitz  # type: ignore[import-untyped]
     except ImportError as exc:
         raise HTTPException(status_code=500, detail="PyMuPDF is required for PDF OCR") from exc
     page_paths = []
@@ -247,38 +339,97 @@ def pdf_to_page_images(pdf_path: Path, work_dir: Path) -> list[Path]:
         raise HTTPException(status_code=400, detail="Unable to read PDF file") from exc
     with document:
         for index, page in enumerate(document):
-            pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-            page_path = work_dir / f"page-{index + 1}.jpg"
+            pix = page.get_pixmap(matrix=fitz.Matrix(4, 4), alpha=False)
+            page_path = work_dir / f"page-{index + 1}.png"
             pix.save(page_path)
             page_paths.append(page_path)
     return page_paths
 
 
+def _ollama_candidate_urls() -> list[str]:
+    urls = [OLLAMA_CHAT_URL]
+    parsed = urlparse(OLLAMA_CHAT_URL)
+    base = f"{parsed.scheme}://{parsed.netloc}"
+    path = parsed.path or ""
+    candidates: list[str] = []
+
+    if path.endswith("/api/chat"):
+        candidates = [f"{base}/v1/chat/completions", f"{base}/v1/responses", f"{base}/v1/respond"]
+    elif path.endswith("/v1"):
+        candidates = [f"{base}/v1/chat/completions", f"{base}/v1/responses", f"{base}/v1/respond"]
+    elif path.endswith("/v1/chat/completions"):
+        candidates = [f"{base}/api/chat", f"{base}/v1/responses", f"{base}/v1/respond"]
+    elif path.endswith("/v1/responses"):
+        candidates = [f"{base}/api/chat", f"{base}/v1/chat/completions", f"{base}/v1/respond"]
+    else:
+        candidates = [f"{base}/api/chat", f"{base}/v1/chat/completions", f"{base}/v1/responses", f"{base}/v1/respond"]
+
+    for url in candidates:
+        if url not in urls:
+            urls.append(url)
+    return urls
+
+
+def _ollama_response_text(data: Any) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data.strip()
+    if isinstance(data, dict):
+        if "output_text" in data and isinstance(data["output_text"], str):
+            return data["output_text"].strip()
+
+        message = data.get("message") or data.get("response") or data.get("output") or data.get("content")
+        if isinstance(message, str):
+            return message.strip()
+        if isinstance(message, list):
+            return "\n".join(_ollama_response_text(item) for item in message if item is not None).strip()
+        if isinstance(message, dict):
+            return _ollama_response_text(message)
+
+        choices = data.get("choices")
+        if isinstance(choices, list) and choices:
+            first_choice = choices[0]
+            if isinstance(first_choice, dict):
+                return _ollama_response_text(
+                    first_choice.get("message")
+                    or first_choice.get("content")
+                    or first_choice.get("text")
+                    or first_choice.get("output_text")
+                )
+            if isinstance(first_choice, str):
+                return first_choice.strip()
+
+        output = data.get("output")
+        if isinstance(output, list):
+            return "\n".join(_ollama_response_text(item) for item in output if item is not None).strip()
+        if isinstance(output, str):
+            return output.strip()
+
+        if "text" in data and isinstance(data["text"], str):
+            return data["text"].strip()
+
+        return ""
+    if isinstance(data, list):
+        return "\n".join(_ollama_response_text(item) for item in data).strip()
+    return str(data).strip()
+
+
 def call_ollama_image(image_path: Path, page_number: int, page_count: int) -> str:
-    system_prompt = (
-        "You are an OCR engine. Return only text copied from the image. "
-        "Never explain the task. Never repeat these instructions. "
-        "Never translate, romanize, summarize, or invent text. Layout rule: "
-        "if a numbered item begins at the far left margin of the page and starts a new question, "
-        "write it as Q. N) (for example Q. 1) ...). If a numbered item is indented or positioned on "
-        "the right side of the margin and belongs to the previous question, write it as N) ... "
-        "without the Q. prefix."
-    )
+    system_prompt = "You are an OCR engine. Transcribe every visible character on the page exactly as written. Do not summarize, rewrite, translate or explain."
     user_prompt = (
-        "Transcribe this image exactly. It may contain Tamil handwriting. "
-        "Keep Tamil characters as Tamil Unicode. Do not output English words or numbers "
-        "unless those exact English words or numbers are visible in the image. "
-        "Keep line breaks and bullet marks. If a small part is unreadable, write [unclear]."
+        "Transcribe all text from this page completely. "
+        "Include every word, number, punctuation mark, and line break. "
+        "Keep all text exactly as written — do not skip any lines, do not summarize. "
+        "Leave a blank line between each question/paragraph. "
+        "If a character is unreadable, write [unclear]."
     )
     if page_count > 1:
-        user_prompt += f" This is page {page_number} of {page_count}. Extract only this page."
+        user_prompt += f" This is page {page_number} of {page_count}."
     payload = {
         "model": MODEL_ID,
         "messages": [
-            {
-                "role": "system",
-                "content": system_prompt,
-            },
+            {"role": "system", "content": system_prompt},
             {
                 "role": "user",
                 "content": user_prompt,
@@ -290,33 +441,45 @@ def call_ollama_image(image_path: Path, page_number: int, page_count: int) -> st
             "temperature": 0,
             "top_p": 0.1,
             "repeat_penalty": 1.15,
+            "num_ctx": 32768,
         },
     }
     print(f"Sending Ollama request to: {OLLAMA_CHAT_URL}", flush=True)
     try:
-        response = requests.post(OLLAMA_CHAT_URL, json=payload, timeout=1200)
-        print(
-            f"Ollama response status: {response.status_code}",
-            flush=True,
-        )
+        response = requests.post(OLLAMA_CHAT_URL, json=payload, timeout=300)
+        print(f"Ollama response status: {response.status_code}", flush=True)
         if response.text:
-            print(f"Ollama response body: {response.text}", flush=True)
+            print(f"Ollama response body: {response.text[:500]}...", flush=True)
         response.raise_for_status()
         data = response.json()
     except requests.exceptions.RequestException as exc:
-        body = getattr(getattr(exc, "response", None), "text", "")
-        detail = f" Ollama response: {body}" if body else ""
-        raise HTTPException(status_code=502, detail=f"Ollama OCR request failed: {exc}.{detail}") from exc
+        raise HTTPException(status_code=502, detail=f"Ollama OCR request failed: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=502, detail="Ollama returned invalid JSON") from exc
+
     if data.get("error"):
-        raise HTTPException(status_code=502, detail=f"Ollama returned an error: {data['error']}")
+        error_msg = data["error"]
+        if "peg-native" in str(error_msg).lower():
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Ollama model '{MODEL_ID}' produced a format error: {error_msg}\n\n"
+                    "This is a known compatibility issue with this GGUF model in Ollama/llama.cpp.\n"
+                    "Try one of the following:\n"
+                    "  1. Use a different vision model like 'qwen2.5vl:7b' (already installed on your server)\n"
+                    "     Set PADDLEOCR_VL_MODEL_ID=qwen2.5vl:7b in your .env file\n"
+                    "  2. Update Ollama to the latest version\n"
+                    "  3. Re-pull the model: ollama pull AuditAid/PaddleOCR-VL-1.6-0.9B:latest"
+                ),
+            )
+        raise HTTPException(status_code=502, detail=f"Ollama returned an error: {error_msg}")
+
     content = data.get("message", {}).get("content", "")
     if isinstance(content, list):
         content = "".join(str(item) for item in content)
     text = str(content).strip()
+
     instruction_leak_markers = (
-        "write [unclear]",
         "instead of guessing",
         "transcribe this image",
         "return only text copied",
@@ -332,12 +495,100 @@ def call_ollama_image(image_path: Path, page_number: int, page_count: int) -> st
     return text
 
 
+def _detect_visual_regions(image_path: Path) -> list[list[float]]:
+    """Detect only real diagram/figure/sketch regions. Returns only non-text visual regions with unique strokes."""
+    try:
+        image = cv2.imread(str(image_path))
+        if image is None:
+            return []
+        h, w = image.shape[:2]
+        total_area = h * w
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        candidates: list[tuple[float, list[float]]] = []
+
+        # Strategy A: Large isolated blocks (only truly large non-text objects)
+        blur = cv2.GaussianBlur(gray, (9, 9), 0)
+        _, otsu = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        otsu = cv2.morphologyEx(otsu, cv2.MORPH_CLOSE, np.ones((15,15), np.uint8))
+        cnts, _ = cv2.findContours(otsu, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in cnts:
+            x, y, cw, ch = cv2.boundingRect(cnt)
+            area = cw * ch
+            if area < total_area * 0.08 or area > total_area * 0.7:
+                continue
+            ar = max(cw, ch) / max(min(cw, ch), 1)
+            if ar > 3:
+                continue
+            candidates.append((area, [float(x), float(y), float(x+cw), float(y+ch)]))
+
+        # Strategy B: Non-ruled-edge dense regions (true diagram strokes)
+        edges = cv2.Canny(gray, 50, 150)
+        edges = cv2.dilate(edges, np.ones((3,3), np.uint8), iterations=1)
+        hlines = cv2.getStructuringElement(cv2.MORPH_RECT, (50, 1))
+        vlines = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 50))
+        horiz = cv2.morphologyEx(edges, cv2.MORPH_OPEN, hlines)
+        vert = cv2.morphologyEx(edges, cv2.MORPH_OPEN, vlines)
+        non_ruled = cv2.subtract(edges, cv2.add(horiz, vert))
+        non_ruled = cv2.dilate(non_ruled, np.ones((9,9), np.uint8), iterations=2)
+        nr_cnts, _ = cv2.findContours(non_ruled, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in nr_cnts:
+            x, y, cw, ch = cv2.boundingRect(cnt)
+            area = cw * ch
+            if area < total_area * 0.05 or area > total_area * 0.7:
+                continue
+            ar = max(cw, ch) / max(min(cw, ch), 1)
+            if ar > 3:
+                continue
+            region_mask = non_ruled[y:y+ch, x:x+cw]
+            density = np.count_nonzero(region_mask) / max(area, 1)
+            if density > 0.08:
+                candidates.append((area * (1 + density), [float(x), float(y), float(x+cw), float(y+ch)]))
+
+        # Merge-and-score
+        candidates.sort(key=lambda t: -t[0])
+        kept = []
+        for _, bbox in candidates:
+            x1, y1, x2, y2 = bbox
+            overlap = False
+            for kb in kept:
+                kx1, ky1, kx2, ky2 = kb
+                ix1, iy1 = max(x1, kx1), max(y1, ky1)
+                ix2, iy2 = min(x2, kx2), min(y2, ky2)
+                if ix2 > ix1 and iy2 > iy1:
+                    inter = (ix2-ix1)*(iy2-iy1)
+                    union = (x2-x1)*(y2-y1)+(kx2-kx1)*(ky2-ky1)-inter
+                    if union > 0 and inter/union > 0.6:
+                        overlap = True
+                        break
+            if not overlap:
+                kept.append(bbox)
+
+        kept.sort(key=lambda b: (round(b[1]/50)*50, round(b[0]/50)*50))
+        return kept
+
+    except Exception:
+        return []
+
+
 def build_ollama_page_response(page_number: int, text: str, image_path: Path | None = None):
+    filtered_text = _strip_header_footer_lines(text)
+    region = {
+        "page": page_number,
+        "region_type": "text",
+        "label": "text",
+        "bbox": [],
+        "reading_order": 1,
+        "confidence": None,
+        "content": filtered_text,
+        "is_header_footer": False,
+        "cropped_image": None,
+    }
     return {
         "page": page_number,
-        "text": text,
-        "markdown": text,
-        "layout_blocks": [],
+        "text": filtered_text,
+        "markdown": filtered_text,
+        "layout_blocks": [{"label": "text", "score": None, "bbox": []}],
+        "regions": [region],
         "visualization_image": None,
         "raw": [{"markdown": text, "backend": "ollama", "model": MODEL_ID}],
     }
@@ -459,6 +710,111 @@ def extract_layout_blocks(raw_result: dict[str, Any]) -> list[dict[str, Any]]:
     return blocks
 
 
+HEADER_FOOTER_TEXT_PATTERN = re.compile(
+    r"\b(?:page\s*(?:no|number)?|student\s*(?:id)?|roll\s*(?:no|number)?|register\s*(?:no|number)?|name|class|subject|date|signature|header|footer)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_bbox(bbox: Any) -> list[float]:
+    if not isinstance(bbox, (list, tuple)):
+        return []
+    if len(bbox) == 4 and all(isinstance(v, (int, float)) for v in bbox):
+        return [float(v) for v in bbox]
+    if all(isinstance(point, (list, tuple)) and len(point) >= 2 for point in bbox):
+        xs = [float(point[0]) for point in bbox]
+        ys = [float(point[1]) for point in bbox]
+        return [min(xs), min(ys), max(xs), max(ys)]
+    return []
+
+
+def _normalize_label(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _is_header_footer_block(block: dict[str, Any], page_height: float | None = None) -> bool:
+    label = _normalize_label(block.get("label") or block.get("block_label"))
+    if "header" in label or "footer" in label:
+        return True
+    content = str(block.get("content") or block.get("block_content") or block.get("text") or "").strip()
+    if content and HEADER_FOOTER_TEXT_PATTERN.search(content):
+        return True
+    bbox = _normalize_bbox(block.get("bbox") or block.get("coordinate") or block.get("block_bbox"))
+    if page_height and len(bbox) == 4:
+        y1, y2 = bbox[1], bbox[3]
+        if y2 / page_height < 0.12 or y1 / page_height > 0.88:
+            return True
+    return False
+
+
+def _crop_region_image(image_path: Path, bbox: list[float]) -> str | None:
+    if not bbox or image_path.suffix.lower() == ".pdf":
+        return None
+    try:
+        with Image.open(image_path) as image:
+            image = image.convert("RGB")
+            width, height = image.size
+            x1, y1, x2, y2 = [int(round(max(0, min(v, width if i % 2 == 0 else height)))) for i, v in enumerate(bbox)]
+            if x2 <= x1 or y2 <= y1:
+                return None
+            cropped = image.crop((x1, y1, x2, y2))
+            return image_to_base64(cropped)
+    except Exception:
+        return None
+
+
+def _build_page_text_from_regions(regions: list[dict[str, Any]], page_height: float | None = None) -> str:
+    text_blocks: list[str] = []
+    for region in regions:
+        if region.get("region_type") == "image" or region.get("region_type") == "diagram":
+            continue
+        if _is_header_footer_block(region, page_height):
+            continue
+        content = str(region.get("content") or "").strip()
+        if not content:
+            continue
+        text_blocks.append(content)
+    return "\n\n".join(text_blocks).strip()
+
+
+def _region_type_from_label(label: str) -> str:
+    normalized = _normalize_label(label)
+    if "image" in normalized or "diagram" in normalized or "figure" in normalized:
+        return "diagram"
+    if "table" in normalized:
+        return "table"
+    if "formula" in normalized or "equation" in normalized:
+        return "formula"
+    if "heading" in normalized or "question" in normalized:
+        return "heading"
+    if "footer" in normalized or "header" in normalized:
+        return "metadata"
+    return "text"
+
+
+def _build_regions_from_parsing(item: dict[str, Any], page_number: int, image_path: Path | None, page_height: float | None) -> dict[str, Any] | None:
+    label = str(item.get("block_label") or item.get("label") or "").strip()
+    bbox = _normalize_bbox(item.get("block_bbox") or item.get("bbox") or item.get("coordinate"))
+    if not bbox:
+        return None
+    content = str(item.get("block_content") or item.get("content") or item.get("text") or "").strip()
+    region_type = _region_type_from_label(label)
+    cropped_image = None
+    if image_path and region_type == "diagram":
+        cropped_image = _crop_region_image(image_path, bbox)
+    return {
+        "page": page_number,
+        "region_type": region_type,
+        "label": label,
+        "bbox": bbox,
+        "reading_order": item.get("reading_order") or item.get("order") or 0,
+        "confidence": item.get("score"),
+        "content": content,
+        "is_header_footer": _is_header_footer_block({"label": label, "content": content, "bbox": bbox}, page_height),
+        "cropped_image": cropped_image,
+    }
+
+
 def draw_layout_visualization(image_path: Path, blocks: list[dict[str, Any]]) -> str | None:
     if image_path.suffix.lower() == ".pdf" or not blocks:
         return None
@@ -508,7 +864,15 @@ def draw_layout_visualization(image_path: Path, blocks: list[dict[str, Any]]) ->
 
 def build_page_response(page_number: int, result, image_path: Path | None = None):
     raw_result = get_raw_result(result)
+    page_height = None
+    if image_path and image_path.suffix.lower() != ".pdf":
+        try:
+            with Image.open(image_path) as page_image:
+                page_height = float(page_image.height)
+        except Exception:
+            page_height = None
     layout_blocks = []
+    regions: list[dict[str, Any]] = []
     for item in raw_result:
         item = as_result_dict(item)
         if item is None:
@@ -517,32 +881,130 @@ def build_page_response(page_number: int, result, image_path: Path | None = None
             layout_result = item.get("layout_det_res") or {}
             if not isinstance(layout_result, dict):
                 layout_result = {}
-            for box in layout_result.get("boxes", []):
+            for box in layout_result.get("boxes", []) or []:
                 if not isinstance(box, dict):
                     continue
                 layout_blocks.append({
                     "label": box.get("label"),
                     "score": box.get("score"),
-                    "bbox": box.get("coordinate"),
+                    "bbox": _normalize_bbox(box.get("coordinate") or []),
                 })
-        for block in extract_layout_blocks(item):
-            if block not in layout_blocks:
-                layout_blocks.append(block)
-    text = extract_markdown_text(raw_result)
+        parsing_items = item.get("parsing_res_list", []) or []
+        if not isinstance(parsing_items, list):
+            parsing_items = []
+        for parsing_item in parsing_items:
+            if not isinstance(parsing_item, dict):
+                continue
+            if parsing_item.get("block_label") or parsing_item.get("label"):
+                region = _build_regions_from_parsing(parsing_item, page_number, image_path, page_height)
+                if region:
+                    regions.append(region)
+                    if region not in layout_blocks:
+                        layout_blocks.append({
+                            "label": region["region_type"],
+                            "score": region.get("confidence"),
+                            "bbox": region["bbox"],
+                        })
+    text = _build_page_text_from_regions(regions, page_height)
     if not text:
-        text = markdown_text_from_value(get_markdown(result))
+        text = extract_markdown_text(raw_result)
     visualization = draw_layout_visualization(image_path, layout_blocks) if image_path else None
     return {
         "page": page_number,
         "text": text,
         "markdown": text,
         "layout_blocks": layout_blocks,
+        "regions": regions,
         "visualization_image": visualization,
         "raw": raw_result,
     }
 
 
-def extract_structured_answers(raw_text: str) -> list[dict[str, str]]:
+OCR_SCHEMA_VERSION = "1.1"
+QUESTION_HEADER_PATTERN = re.compile(
+    r"(?:^|\n)(?:\s*)(?:(?P<prefix>Q|MCQ|VSA|SA|LA)\s*[.\-:]?\s*)?"
+    r"(?P<number>[IVXLCDM]+|[A-Za-z]+|\d+)"
+    r"(?P<suffix>[a-zA-Z0-9]*)"
+    r"(?:\s*\((?P<paren>[a-zA-Z0-9]+)\))?"
+    r"(?:\s*[).\-:]\s+|\s+)"
+)
+
+
+def _build_question_id(prefix: str, number: str, suffix: str, paren: str) -> str:
+    prefix = (prefix or "").strip().upper()
+    number = str(number or "").strip()
+    suffix = str(suffix or "").strip()
+    paren = str(paren or "").strip()
+    token = suffix or paren
+    if prefix in {"MCQ", "VSA", "SA", "LA"}:
+        return f"{prefix}-{number}" if number else prefix
+    if prefix == "Q":
+        return f"Q{number}{token.lower()}" if token else f"Q{number}" if number else "Q"
+    if number.isdigit():
+        return f"Q{number}{token.lower()}" if token else f"Q{number}"
+    if re.fullmatch(r"[IVXLCDM]+", number.upper()):
+        return f"{number.upper()}{token.lower()}" if token else number.upper()
+    return f"{number.upper()}{token.lower()}" if token else number.upper()
+
+
+def _extract_question_capture(match) -> tuple[str, str]:
+    prefix = (match.group("prefix") or "").strip().upper()
+    number = (match.group("number") or "").strip()
+    suffix = (match.group("suffix") or "").strip()
+    paren = (match.group("paren") or "").strip()
+    question_id = _build_question_id(prefix, number, suffix, paren)
+    question_number = number
+    if paren:
+        question_number = f"{question_number}({paren})"
+    elif suffix and suffix.isalpha():
+        question_number = f"{question_number}{suffix}"
+    return question_id, question_number
+
+
+def _infer_answer_page(answer_text: str, page_results: list[dict[str, Any]] | None) -> int | None:
+    if not answer_text or not page_results:
+        return None
+    needle = str(answer_text).strip().lower()
+    for page in page_results:
+        if not isinstance(page, dict):
+            continue
+        page_text = str(page.get("text") or page.get("markdown") or "").lower()
+        if needle and needle in page_text:
+            page_number = page.get("page")
+            if isinstance(page_number, (int, float)):
+                return int(page_number)
+    first_page = page_results[0].get("page") if page_results else None
+    if isinstance(first_page, (int, float)):
+        return int(first_page)
+    return None
+
+
+def _build_regions(page_results: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    regions: list[dict[str, Any]] = []
+    for page in page_results or []:
+        if not isinstance(page, dict):
+            continue
+        page_number = page.get("page")
+        for block in page.get("layout_blocks") or []:
+            if not isinstance(block, dict):
+                continue
+            regions.append(
+                {
+                    "region_type": str(block.get("label") or "text"),
+                    "page": page_number,
+                    "bbox": block.get("bbox"),
+                    "reading_order": len(regions) + 1,
+                    "confidence": block.get("score"),
+                    "content": block.get("content") or "",
+                }
+            )
+    return regions
+
+
+def extract_structured_answers(
+    raw_text: str,
+    page_results: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     json_match = re.search(r"\{.*\}", raw_text, flags=re.DOTALL)
     if json_match:
         try:
@@ -552,14 +1014,117 @@ def extract_structured_answers(raw_text: str) -> list[dict[str, str]]:
                 return [
                     {
                         "question_id": str(item.get("question_id") or item.get("question_number", "")),
+                        "question_number": str(item.get("question_number") or item.get("question_id") or ""),
                         "answer": str(item.get("answer", "")),
+                        "page": item.get("page") or _infer_answer_page(str(item.get("answer", "")), page_results),
+                        "confidence": item.get("confidence"),
+                        "region_type": item.get("region_type", "answer"),
                     }
                     for item in questions
                     if isinstance(item, dict)
                 ]
         except json.JSONDecodeError:
             pass
-    return split_plain_text_answers(raw_text)
+
+    text = _normalize_ocr_text(raw_text)
+    parsed_items: list[dict[str, str]] = []
+    if _looks_like_numeric_answer_sheet(text):
+        parsed_items = _parse_answer_sheet_items(text)
+    if parsed_items:
+        return [
+            {
+                "question_id": str(item.get("question_id") or ""),
+                "question_number": str(item.get("question_number") or ""),
+                "answer": str(item.get("answer") or "").strip(),
+                "page": _infer_answer_page(str(item.get("answer") or ""), page_results),
+                "confidence": None,
+                "region_type": "answer",
+            }
+            for item in parsed_items
+        ]
+
+    padded = "\n" + text + "\n"
+    matches = list(QUESTION_HEADER_PATTERN.finditer(padded))
+    if not matches:
+        stripped = text.strip()
+        if not stripped:
+            return []
+        return [
+            {
+                "question_id": "",
+                "question_number": "",
+                "answer": stripped,
+                "page": _infer_answer_page(stripped, page_results),
+                "confidence": None,
+                "region_type": "answer",
+            }
+        ]
+
+    prefixed_matches = [m for m in matches if m.group("prefix")]
+    if len(prefixed_matches) == 1 and matches[0] is prefixed_matches[0]:
+        question_id, question_number = _extract_question_capture(matches[0])
+        start = matches[0].end()
+        content = padded[start:].strip()
+        if content:
+            return [
+                {
+                    "question_id": question_id,
+                    "question_number": question_number,
+                    "answer": content,
+                    "page": _infer_answer_page(content, page_results),
+                    "confidence": None,
+                    "region_type": "answer",
+                }
+            ]
+
+    answers: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, match in enumerate(matches):
+        prefix = (match.group("prefix") or "").strip().upper()
+        number = (match.group("number") or "").strip()
+        suffix = (match.group("suffix") or "").strip()
+        paren = (match.group("paren") or "").strip()
+        if not prefix:
+            previous_text = padded[: match.start()]
+            after_blank_line = not previous_text or bool(re.search(r"\n\s*\n\Z", previous_text))
+            is_subpart = bool(
+                paren
+                or (suffix and suffix.isalpha())
+                or re.fullmatch(r"[IVXLCDM]+", number.upper())
+            )
+            if not after_blank_line and not is_subpart:
+                continue
+
+        question_id, question_number = _extract_question_capture(match)
+        start = match.end()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(padded)
+        content = padded[start:end].strip()
+        if not content:
+            continue
+        if question_id and question_id in seen:
+            continue
+        seen.add(question_id)
+        answers.append(
+            {
+                "question_id": question_id,
+                "question_number": question_number,
+                "answer": content,
+                "page": _infer_answer_page(content, page_results),
+                "confidence": None,
+                "region_type": "answer",
+            }
+        )
+
+    return answers if answers else [
+        {
+            "question_id": "",
+            "question_number": "",
+            "answer": text.strip(),
+            "page": _infer_answer_page(text.strip(), page_results),
+            "confidence": None,
+            "region_type": "answer",
+        }
+    ] if text.strip() else []
 
 
 TAMIL_DIGITS = str.maketrans("௦௧௨௩௪௫௬௭௮௯", "0123456789")
@@ -572,6 +1137,118 @@ def _normalize_ocr_text(text: str) -> str:
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def _looks_like_numeric_answer_sheet(text: str) -> bool:
+    lines = [line.strip() for line in str(text).splitlines() if line.strip()]
+    if len(lines) < 2:
+        return False
+
+    first_line = lines[0]
+    first_header = QUESTION_HEADER_PATTERN.match(first_line)
+    if first_header and first_header.group("prefix"):
+        return False
+
+    top_level = re.compile(r"^\s*(?P<question_number>\d+)\s*[\)\.:\-]\s*(?P<rest>.*)$")
+    choice_label = re.compile(r"^\s*(?P<question_id>[A-Za-z][A-Za-z0-9]{0,2})\s*[\)\.:\-]\s*(?P<answer>.*)$")
+
+    has_numeric_marker = any(top_level.match(line) for line in lines)
+    if has_numeric_marker:
+        return True
+
+    for index, line in enumerate(lines):
+        if choice_label.match(line):
+            if any(top_level.match(other) for other in lines[index + 1 :]):
+                return True
+    return False
+
+
+def _parse_answer_sheet_items(text: str) -> list[dict[str, str]]:
+    lines = [line.rstrip() for line in str(text).splitlines()]
+
+    if not lines:
+        return []
+
+    top_level = re.compile(r"^\s*(?P<question_number>\d+)\s*[\)\.:\-]\s*(?P<rest>.*)$")
+    choice_label = re.compile(r"^\s*(?P<question_id>[A-Za-z][A-Za-z0-9]{0,2})\s*[\)\.:\-]\s*(?P<answer>.*)$")
+
+    items: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    pending_default_number = "1"
+
+    for line in lines:
+        if not line.strip():
+            continue
+
+        top_match = top_level.match(line)
+        if top_match:
+            if current is not None:
+                items.append(current)
+            qnum = top_match.group("question_number")
+            pending_default_number = qnum
+            rest = top_match.group("rest").strip()
+            qid = ""
+            answer = rest
+            if rest:
+                label_match = choice_label.match(rest)
+                if label_match:
+                    qid = label_match.group("question_id").strip()
+                    answer = label_match.group("answer").strip()
+            if not qid:
+                qid = f"Q{qnum}"
+            current = {
+                "question_number": qnum,
+                "question_id": qid,
+                "answer": answer,
+            }
+            continue
+
+        if current is None:
+            label_match = choice_label.match(line)
+            if label_match:
+                qid = label_match.group("question_id").strip()
+                answer = label_match.group("answer").strip()
+                current = {
+                    "question_number": pending_default_number,
+                    "question_id": qid,
+                    "answer": answer,
+                }
+                continue
+            if line.strip().isdigit():
+                current = {
+                    "question_number": line.strip(),
+                    "question_id": f"Q{line.strip()}",
+                    "answer": "",
+                }
+                continue
+
+        if current is not None:
+            continuation = line.strip()
+            if continuation:
+                if current.get("answer"):
+                    current["answer"] = f"{current['answer']} {continuation}".strip()
+                else:
+                    current["answer"] = continuation
+
+    if current is not None:
+        items.append(current)
+
+    return [item for item in items if item.get("answer")]
+
+
+def _strip_header_footer_lines(text: str) -> str:
+    if not text:
+        return ""
+    lines: list[str] = []
+    for line in str(text).splitlines():
+        trimmed = line.strip()
+        if not trimmed:
+            lines.append("")
+            continue
+        if HEADER_FOOTER_TEXT_PATTERN.match(trimmed) and len(trimmed) < 80:
+            continue
+        lines.append(line)
+    return "\n".join(lines).strip()
 
 
 def _extract_full_question_id(match) -> str:
@@ -641,8 +1318,9 @@ def extract_roll_number(raw_text: str) -> str:
 
 def build_assignment_json(
     raw_text: str,
-    structured_answers: list[dict[str, str]],
+    structured_answers: list[dict[str, Any]],
     student_id: str = "",
+    page_results: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     answers = []
     for item in structured_answers:
@@ -650,14 +1328,36 @@ def build_assignment_json(
         if not qid:
             qn = str(item.get("question_number", "")).strip()
             qid = qn if qn.upper().startswith(("Q", "MCQ", "VSA", "SA", "LA")) else f"Q{qn}" if qn else ""
-        answers.append({
-            "question_id": qid,
-            "answer": str(item.get("answer") or "").strip(),
-        })
+        answer_text = str(item.get("answer") or "").strip()
+        page = item.get("page")
+        if page is None:
+            page = _infer_answer_page(answer_text, page_results)
+        answers.append(
+            {
+                "question_id": qid,
+                "question_number": str(item.get("question_number") or qid or "").strip(),
+                "answer": answer_text,
+                "page": page,
+                "confidence": item.get("confidence"),
+                "region_type": item.get("region_type", "answer"),
+            }
+        )
+    metadata = {
+        "schema_version": OCR_SCHEMA_VERSION,
+        "student_id": student_id or extract_labeled_id(raw_text, "student", ""),
+        "roll_number": extract_roll_number(raw_text),
+        "page_count": len(page_results or []),
+        "question_count": len(answers),
+        "source": "paddleocr_vl",
+        "page_references": [page.get("page") for page in page_results or [] if isinstance(page, dict)],
+    }
     return {
         "student_id": student_id or extract_labeled_id(raw_text, "student", ""),
         "roll_number": extract_roll_number(raw_text),
         "answers": answers,
+        "schema_version": OCR_SCHEMA_VERSION,
+        "metadata": metadata,
+        "regions": _build_regions(page_results),
     }
 
 
@@ -879,6 +1579,7 @@ async def ocr(
     student_id: str = Form(""),
 ):
     start_time = time.perf_counter()
+    request_id = f"ocr_{int(start_time * 1000)}"
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
@@ -895,15 +1596,61 @@ async def ocr(
             for index, page_path in enumerate(page_paths):
                 page_number = index + 1
                 print(f"Extracting page {page_number}/{len(page_paths)}...", flush=True)
-                page_text = call_ollama_image(page_path, page_number, len(page_paths))
-                page_results.append(
-                    build_ollama_page_response(page_number, page_text, page_path)
+                page_text = ""
+                for attempt in range(3):
+                    try:
+                        page_text = call_ollama_image(page_path, page_number, len(page_paths))
+                        break
+                    except HTTPException as exc:
+                        if attempt == 2:
+                            print(
+                                f"Page {page_number} failed after {attempt + 1} attempts: {exc.detail}. "
+                                f"Skipping page.",
+                                flush=True,
+                            )
+                            break
+                        print(
+                            f"Page {page_number} attempt {attempt + 1} failed: {exc.detail}. "
+                            f"Retrying...",
+                            flush=True,
+                        )
+                page_result = build_ollama_page_response(page_number, page_text, page_path)
+                page_results.append(page_result)
+                partial_md = "\n\n".join(
+                    page["markdown"] for page in page_results
                 )
+                structured_answers = extract_structured_answers(partial_md, page_results=page_results)
+                ocr_progress[request_id] = {
+                    "status": "processing",
+                    "pages_done": len(page_results),
+                    "pages_total": len(page_paths),
+                    "text": partial_md,
+                    "structured_answers": structured_answers,
+                }
                 print(
                     f"Page {page_number}/{len(page_paths)} parsed "
                     f"({len(page_text)} characters)",
                     flush=True,
                 )
+                # Save partial result after each page to avoid data loss
+                try:
+                    from evaluation.storage import save_stage_result
+                    save_stage_result(
+                        "ocr_partial",
+                        {
+                            "key": f"{int(start_time * 1000)}::partial",
+                            "stage": "ocr_partial",
+                            "student_id": student_id.strip(),
+                            "assignment_id": "",
+                            "filename": file.filename or "upload",
+                            "raw_text": partial_md,
+                            "pages_done": len(page_results),
+                            "pages_total": len(page_paths),
+                            "debug": {"pages": page_results},
+                        },
+                    )
+                except Exception as exc:
+                    print(f"Partial save failed: {exc}", flush=True)
         else:
             try:
                 print("Running PaddleOCR-VL document parsing...", flush=True)
@@ -920,8 +1667,13 @@ async def ocr(
                 for index, result in enumerate(results)
             ]
         markdown_text = "\n\n".join(page["markdown"] for page in page_results)
-        structured_answers = extract_structured_answers(markdown_text)
-        assignment_json = build_assignment_json(markdown_text, structured_answers, student_id.strip())
+        structured_answers = extract_structured_answers(markdown_text, page_results=page_results)
+        assignment_json = build_assignment_json(
+            markdown_text,
+            structured_answers,
+            student_id.strip(),
+            page_results=page_results,
+        )
         print(
             f"OCR complete: {len(page_results)} page(s), "
             f"{len(structured_answers)} structured answer(s), "

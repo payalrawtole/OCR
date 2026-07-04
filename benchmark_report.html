@@ -1,0 +1,1432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OCR Model Benchmark Report</title>
+<style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 1400px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+    h1, h2, h3 { color: #1a1a2e; }
+    table { border-collapse: collapse; width: 100%; margin: 20px 0; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid #e0e0e0; font-size: 13px; }
+    th { background: #1a1a2e; color: white; font-weight: 600; text-align: center; }
+    td:first-child, th:first-child { text-align: left; }
+    tr:hover { background: #f0f0ff; }
+    .status-ok { color: #2e7d32; font-weight: bold; }
+    .status-fail { color: #c62828; font-weight: bold; }
+    .best { background: #e8f5e9 !important; }
+    .worst { background: #ffebee !important; }
+    .section { margin: 40px 0; }
+    .summary { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .conf-bar { display: inline-block; height: 16px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+    .meta { font-size: 12px; color: #666; }
+</style>
+</head>
+<body>
+<h1>OCR Model Benchmark Report</h1>
+
+<div class="meta">
+<p><strong>Document:</strong> Hindi_A-10-2025_removed.pdf</p>
+<p><strong>Date:</strong> 2026-07-03 14:33</p>
+<p><strong>Total Runs:</strong> 9 (3 models × 3 variants)</p>
+</div>
+<div class="section">
+<h2>1. Overall Performance Comparison</h2>
+<table>
+<tr>
+<th>Model</th><th>Variant</th><th>Status</th>
+<th>Time (s)</th><th>Chars</th><th>Words</th>
+<th>[unclear]</th><th>LowCh Pages</th>
+<th>Questions</th><th>Conf Score</th>
+</tr>
+<tr>
+<td>qwen2.5vl:7b</td>
+<td>V0-Full</td>
+<td class="status-ok">success</td>
+<td>538</td>
+<td>   21318</td>
+<td>    5093</td>
+<td>       0</td>
+<td>      11</td>
+<td>       4</td>
+<td><span class="conf-bar" style="width:55.6px;background:#f57c00"></span>55.6%</td>
+</tr>
+<tr>
+<td>qwen2.5vl:7b</td>
+<td>V1-Minimal</td>
+<td class="status-ok">success</td>
+<td>485</td>
+<td>   39813</td>
+<td>    7231</td>
+<td>       0</td>
+<td>      10</td>
+<td>       6</td>
+<td><span class="conf-bar" style="width:71.7px;background:#2e7d32"></span>71.7%</td>
+</tr>
+<tr>
+<td>qwen2.5vl:7b</td>
+<td>V2-UpscaleOnly</td>
+<td class="status-ok">success</td>
+<td>1091</td>
+<td>   21320</td>
+<td>    5096</td>
+<td>       0</td>
+<td>      11</td>
+<td>       4</td>
+<td><span class="conf-bar" style="width:55.6px;background:#f57c00"></span>55.6%</td>
+</tr>
+<tr>
+<td>deepseek-ocr:3b</td>
+<td>V0-Full</td>
+<td class="status-ok">success</td>
+<td>989</td>
+<td>   21320</td>
+<td>    5096</td>
+<td>       0</td>
+<td>      11</td>
+<td>       4</td>
+<td><span class="conf-bar" style="width:55.6px;background:#f57c00"></span>55.6%</td>
+</tr>
+<tr>
+<td>deepseek-ocr:3b</td>
+<td>V1-Minimal</td>
+<td class="status-ok">success</td>
+<td>1183</td>
+<td>   39813</td>
+<td>    7231</td>
+<td>       0</td>
+<td>      10</td>
+<td>       6</td>
+<td><span class="conf-bar" style="width:71.7px;background:#2e7d32"></span>71.7%</td>
+</tr>
+<tr>
+<td>deepseek-ocr:3b</td>
+<td>V2-UpscaleOnly</td>
+<td class="status-ok">success</td>
+<td>796</td>
+<td>   21320</td>
+<td>    5096</td>
+<td>       0</td>
+<td>      11</td>
+<td>       4</td>
+<td><span class="conf-bar" style="width:55.6px;background:#f57c00"></span>55.6%</td>
+</tr>
+<tr>
+<td>AuditAid/PaddleOCR-VL-1.6-0.9B:latest</td>
+<td>V0-Full</td>
+<td class="status-ok">success</td>
+<td>511</td>
+<td>   21320</td>
+<td>    5096</td>
+<td>       0</td>
+<td>      11</td>
+<td>       4</td>
+<td><span class="conf-bar" style="width:55.6px;background:#f57c00"></span>55.6%</td>
+</tr>
+<tr>
+<td>AuditAid/PaddleOCR-VL-1.6-0.9B:latest</td>
+<td>V1-Minimal</td>
+<td class="status-ok">success</td>
+<td>484</td>
+<td>   39813</td>
+<td>    7231</td>
+<td>       0</td>
+<td>      10</td>
+<td>       6</td>
+<td><span class="conf-bar" style="width:71.7px;background:#2e7d32"></span>71.7%</td>
+</tr>
+<tr>
+<td>AuditAid/PaddleOCR-VL-1.6-0.9B:latest</td>
+<td>V2-UpscaleOnly</td>
+<td class="status-ok">success</td>
+<td>611</td>
+<td>   21320</td>
+<td>    5096</td>
+<td>       0</td>
+<td>      11</td>
+<td>       4</td>
+<td><span class="conf-bar" style="width:55.6px;background:#f57c00"></span>55.6%</td>
+</tr>
+</table>
+</div>
+<div class="section">
+<h2>2. Per-Page Character Breakdown (Best Variant per Model)</h2>
+<table>
+<tr><th>Page</th>
+<th>qwen2.5vl:7b<br><span class="meta">V1-Minimal</span></th>
+<th>deepseek-ocr:3b<br><span class="meta">V1-Minimal</span></th>
+<th>AuditAid/PaddleOCR-VL-1.6-0.9B:latest<br><span class="meta">V1-Minimal</span></th>
+</tr>
+<tr><td style="text-align:center">1</td>
+<td class="worst">20</td>
+<td class="worst">20</td>
+<td class="worst">20</td>
+</tr>
+<tr><td style="text-align:center">2</td>
+<td class="best">17937</td>
+<td class="best">17937</td>
+<td class="best">17937</td>
+</tr>
+<tr><td style="text-align:center">3</td>
+<td>211</td>
+<td>211</td>
+<td>211</td>
+</tr>
+<tr><td style="text-align:center">4</td>
+<td class="best">568</td>
+<td class="best">568</td>
+<td class="best">568</td>
+</tr>
+<tr><td style="text-align:center">5</td>
+<td>289</td>
+<td>289</td>
+<td>289</td>
+</tr>
+<tr><td style="text-align:center">6</td>
+<td>282</td>
+<td>282</td>
+<td>282</td>
+</tr>
+<tr><td style="text-align:center">7</td>
+<td class="best">18160</td>
+<td class="best">18160</td>
+<td class="best">18160</td>
+</tr>
+<tr><td style="text-align:center">8</td>
+<td>346</td>
+<td>346</td>
+<td>346</td>
+</tr>
+<tr><td style="text-align:center">9</td>
+<td class="worst">0</td>
+<td class="worst">0</td>
+<td class="worst">0</td>
+</tr>
+<tr><td style="text-align:center">10</td>
+<td class="worst">49</td>
+<td class="worst">49</td>
+<td class="worst">49</td>
+</tr>
+<tr><td style="text-align:center">11</td>
+<td>179</td>
+<td>179</td>
+<td>179</td>
+</tr>
+<tr><td style="text-align:center">12</td>
+<td>447</td>
+<td>447</td>
+<td>447</td>
+</tr>
+<tr><td style="text-align:center">13</td>
+<td class="worst">63</td>
+<td class="worst">63</td>
+<td class="worst">63</td>
+</tr>
+<tr><td style="text-align:center">14</td>
+<td class="worst">0</td>
+<td class="worst">0</td>
+<td class="worst">0</td>
+</tr>
+<tr><td style="text-align:center">15</td>
+<td class="worst">69</td>
+<td class="worst">69</td>
+<td class="worst">69</td>
+</tr>
+<tr><td style="text-align:center">16</td>
+<td class="worst">38</td>
+<td class="worst">38</td>
+<td class="worst">38</td>
+</tr>
+<tr><td style="text-align:center">17</td>
+<td class="worst">38</td>
+<td class="worst">38</td>
+<td class="worst">38</td>
+</tr>
+<tr><td style="text-align:center">18</td>
+<td class="worst">36</td>
+<td class="worst">36</td>
+<td class="worst">36</td>
+</tr>
+<tr><td style="text-align:center">19</td>
+<td class="worst">41</td>
+<td class="worst">41</td>
+<td class="worst">41</td>
+</tr>
+<tr><td style="text-align:center">20</td>
+<td class="best">567</td>
+<td class="best">567</td>
+<td class="best">567</td>
+</tr>
+<tr><td style="text-align:center">21</td>
+<td>101</td>
+<td>101</td>
+<td>101</td>
+</tr>
+<tr><td style="text-align:center">22</td>
+<td>372</td>
+<td>372</td>
+<td>372</td>
+</tr>
+</table>
+</div>
+<div class="section">
+<h2>3. Error Analysis</h2>
+<table>
+<tr><th>Model</th><th>Variant</th><th>Status</th><th>Error / Notes</th></tr>
+</table>
+</div>
+<div class="section">
+<h2>4. Detailed Results Per Run</h2>
+<div class="summary" style="margin:10px 0">
+<h3>qwen2.5vl:7b — V0-Full (CLAHE + Denoise + SkewFix + 2xUpscale + PNG)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 21318 chars, 5093 words, 538s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>qwen2.5vl:7b — V1-Minimal (RGB only + PNG, no preprocessing)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 39813 chars, 7231 words, 485s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>qwen2.5vl:7b — V2-UpscaleOnly (2xUpscale + PNG, no CLAHE/Denoise/SkewFix)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 21320 chars, 5096 words, 1091s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>deepseek-ocr:3b — V0-Full (CLAHE + Denoise + SkewFix + 2xUpscale + PNG)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 21320 chars, 5096 words, 989s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>deepseek-ocr:3b — V1-Minimal (RGB only + PNG, no preprocessing)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 39813 chars, 7231 words, 1183s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>deepseek-ocr:3b — V2-UpscaleOnly (2xUpscale + PNG, no CLAHE/Denoise/SkewFix)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 21320 chars, 5096 words, 796s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>AuditAid/PaddleOCR-VL-1.6-0.9B:latest — V0-Full (CLAHE + Denoise + SkewFix + 2xUpscale + PNG)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 21320 chars, 5096 words, 511s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>AuditAid/PaddleOCR-VL-1.6-0.9B:latest — V1-Minimal (RGB only + PNG, no preprocessing)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 39813 chars, 7231 words, 484s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+<div class="summary" style="margin:10px 0">
+<h3>AuditAid/PaddleOCR-VL-1.6-0.9B:latest — V2-UpscaleOnly (2xUpscale + PNG, no CLAHE/Denoise/SkewFix)</h3>
+<p><strong>Status:</strong> success</p>
+<p><strong>Total:</strong> 21320 chars, 5096 words, 611s, 0 × [unclear]</p>
+<pre style="background:#f0f0f0;padding:10px;font-size:12px;max-height:200px;overflow:auto">HINDI Course A - 002
+
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3  
+3 </pre>
+</div>
+</div>
+<div class="section">
+<h2>5. Recommendation</h2>
+<div class="summary">
+<p><strong>Best combination:</strong> qwen2.5vl:7b + V1-Minimal</p>
+<p><strong>Chars extracted:</strong> 39813</p>
+<p><strong>Time:</strong> 485s</p>
+</div>
+</div>
+</body></html>
